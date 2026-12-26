@@ -1,0 +1,33 @@
+name: Build APK
+on:
+  push:
+    paths: ['project.zip', '.github/workflows/build.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o project.zip -d src
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          test -n "$SIGNING_KEY" || { echo "::error::Add the SIGNING_KEY secret"; exit 1; }
+          echo "$SIGNING_KEY" | tr -d ' \r\n' | base64 -d > src/app/app.p12
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - run: gradle assembleDebug
+        working-directory: src
+        env:
+          IMG_KEY: ${{ secrets.IMG_KEY }}
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp src/app/build/outputs/apk/debug/app-debug.apk CarLog.apk
+          gh release create "v$GITHUB_RUN_NUMBER" CarLog.apk --title "Версия $GITHUB_RUN_NUMBER" --notes "Обновление"
