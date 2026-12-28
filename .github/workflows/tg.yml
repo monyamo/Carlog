@@ -1,0 +1,40 @@
+name: Telegram mini app
+on:
+  push:
+    paths: ['tg.zip', '.github/workflows/tg.yml']
+  workflow_dispatch:
+jobs:
+  tg:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      IMG_KEY: ${{ secrets.IMG_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o tg.zip -d tg
+      - name: Check secrets
+        run: |
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID BOT_TOKEN; do
+            test -n "${!v}" || { echo "::error::Missing secret for $v (CF_API_TOKEN, CF_ACCOUNT_ID, BOT_TOKEN)"; exit 1; }
+          done
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: Publish to Cloudflare
+        working-directory: tg
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 deploy 2>&1 | tee deploy.log
+          printf '%s' "$BOT_TOKEN" | npx --yes wrangler@4 secret put BOT_TOKEN
+          if [ -n "$IMG_KEY" ]; then printf '%s' "$IMG_KEY" | npx --yes wrangler@4 secret put IMG_KEY; fi
+      - name: Connect the bot
+        working-directory: tg
+        run: |
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          test -n "$URL" || { echo "::error::No workers.dev address. Open Workers & Pages in Cloudflare once to create it"; exit 1; }
+          SECRET=$(printf 'webhook:%s' "$BOT_TOKEN" | sha256sum | cut -d' ' -f1)
+          call() { curl -sS --fail-with-body "https://api.telegram.org/bot$BOT_TOKEN/$1" -H 'Content-Type: application/json' -d "$2"; echo; }
+          call setWebhook "{\"url\":\"$URL/tg\",\"secret_token\":\"$SECRET\",\"allowed_updates\":[\"message\"]}"
+          call setChatMenuButton "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"Бортжурнал\",\"web_app\":{\"url\":\"$URL\"}}}"
+          echo "::notice::Ready: $URL"
